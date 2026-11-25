@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blueprint</title>
+  <meta name="description" content="Your AI chief architect: tell it a rough idea, get an expert master prompt, a team's work, and a plain-language plan.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232456d6'/><path d='M8 22V10h8a4 4 0 0 1 0 8H8m8 0a4 4 0 0 1 0 8' stroke='white' stroke-width='2.4' fill='none'/></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">B</span> Blueprint <span class="tag">your AI chief architect</span></div>
+    <button id="newBtn" class="ghost" hidden>New idea</button>
+  </header>
+
+  <main>
+    <section id="intro" class="intro">
+      <h1>Tell me your idea like you'd tell a friend.</h1>
+      <p class="sub">I'll check it against the real world, write the expert-level prompt you'd never have time to write, put a team of specialists on it, and explain what comes back in plain words.</p>
+      <form id="ideaForm">
+        <textarea id="idea" rows="6" maxlength="8000" placeholder="e.g. I want an app that looks at photos of plant leaves and tells farmers if the plant is sick. Low budget, and farmers often have no internet." required></textarea>
+        <div class="row">
+          <input id="passcode" type="password" placeholder="Passcode (if set)" autocomplete="off" hidden>
+          <button type="submit" id="startBtn">Start</button>
+        </div>
+      </form>
+    </section>
+
+    <ol id="pipeline" class="pipeline" hidden>
+      <li class="step" id="s-intake">
+        <h2><span class="num">1</span> Understanding your idea <span class="status"></span></h2>
+        <div class="body"></div>
+      </li>
+      <li class="step" id="s-reality">
+        <h2><span class="num">2</span> Reality check <span class="status"></span></h2>
+        <div class="body md"></div>
+      </li>
+      <li class="step" id="s-brief">
+        <h2><span class="num">3</span> Master prompt <span class="status"></span>
+          <span class="actions"><button class="ghost small" data-copy="brief" hidden>Copy</button></span></h2>
+        <details class="body-wrap" open><summary>Show the prompt</summary><div class="body md prompt"></div></details>
+      </li>
+      <li class="step" id="s-team">
+        <h2><span class="num">4</span> The team at work <span class="status"></span></h2>
+        <div class="body team"></div>
+      </li>
+      <li class="step" id="s-report">
+        <h2><span class="num">5</span> What it means for you <span class="status"></span>
+          <span class="actions"><button class="small" id="zipBtn" hidden>Download everything</button></span></h2>
+        <div class="body md"></div>
+      </li>
+    </ol>
+  </main>
+
+  <footer class="foot">Blueprint drafts plans and code for you to review. Check anything important before you rely on it.</footer>
+</body>
+</html>

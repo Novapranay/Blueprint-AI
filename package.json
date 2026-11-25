@@ -1,0 +1,12 @@
+{
+  "name": "blueprint-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Turns a rough idea into an expert master prompt, runs a team of subagents on it, and explains the result simply.",
+  "scripts": {
+    "dev": "node server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

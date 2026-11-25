@@ -1,0 +1,7 @@
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+node_modules/
+.netlify/
+.DS_Store
