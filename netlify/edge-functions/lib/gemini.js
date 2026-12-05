@@ -10,13 +10,16 @@ export class GeminiError extends Error {
   }
 }
 
-function body({ system, user, search, thinking, json, maxTokens, temperature }) {
+// `messages` (a list of {role: "user"|"model", text}) is used for multi-turn chat; otherwise `user` is one turn.
+function body({ system, user, messages, search, thinking, json, maxTokens, temperature }) {
   const generationConfig = { maxOutputTokens: maxTokens ?? 8192 };
   if (temperature !== undefined) generationConfig.temperature = temperature;
   if (thinking) generationConfig.thinkingConfig = { thinkingLevel: thinking };
   if (json) generationConfig.responseMimeType = "application/json";
   const b = {
-    contents: [{ role: "user", parts: [{ text: user }] }],
+    contents: messages?.length
+      ? messages.map((m) => ({ role: m.role === "model" ? "model" : "user", parts: [{ text: m.text }] }))
+      : [{ role: "user", parts: [{ text: user }] }],
     generationConfig,
   };
   if (system) b.systemInstruction = { parts: [{ text: system }] };

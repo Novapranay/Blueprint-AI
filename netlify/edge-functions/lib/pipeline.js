@@ -6,9 +6,12 @@
 //   POST /api/brief    -> SSE   (master prompt + team task list)
 //   POST /api/agent    -> SSE   (one subagent; the browser calls this once per task, in parallel)
 //   POST /api/report   -> SSE   (review the team's work + plain-language report)
+//   POST /api/context  -> JSON  (read the CEO's GitHub repo or website for extra context)
+//   POST /api/chat     -> SSE   (follow-up chat with the Chief Architect after the report)
 
 import { generateJSON, streamText, GeminiError } from "./gemini.js";
 import * as P from "./prompts.js";
+import { readLink, ContextError } from "./context.js";
 
 const MAX_IDEA = 8000;
 
@@ -81,9 +84,21 @@ export async function handle(stage, req, env) {
   const model = [main, backup, lite];
   const fast = [lite, main, backup];
   const searchOn = (env("ENABLE_SEARCH") ?? "true") !== "false";
+  if (stage === "context") {
+    const url = str(input.url, 500).trim();
+    if (!url) return json({ error: "Missing link" }, 400);
+    try {
+      return json(await readLink(url, { githubToken: env("GITHUB_TOKEN") }));
+    } catch (err) {
+      const status = err instanceof ContextError ? err.status : 502;
+      return json({ error: err instanceof ContextError ? err.message : "Couldn't read that link." }, status);
+    }
+  }
+
   const idea = str(input.idea);
   if (!idea.trim()) return json({ error: "Missing idea" }, 400);
   const intake = input.intake ?? {};
+  const context = str(input.context, 10000);
   const expert_role = str(intake?.domain?.expert_role, 300) || "a senior software architect";
 
   switch (stage) {
@@ -93,11 +108,15 @@ export async function handle(stage, req, env) {
           apiKey,
           model: fast,
           system: P.intake.system,
-          user: P.intake.user({ idea, answers: str(input.answers, 4000) }),
+          user: P.intake.user({ idea, answers: str(input.answers, 4000), context }),
           thinking: "low",
           maxTokens: 2048,
         });
-        if (input.answers) out.questions = [];
+        if (input.answers || context) {
+          out.questions = [];
+          out.wants_link = false;
+        }
+        out.wants_link = !!out.wants_link;
         out.questions = (out.questions ?? []).slice(0, 3);
         return json(out);
       } catch (err) {
@@ -106,7 +125,7 @@ export async function handle(stage, req, env) {
     }
 
     case "reality":
-      return sse(realityStream({ apiKey, model, idea, intake, expert_role, searchOn }));
+      return sse(realityStream({ apiKey, model, idea, intake, expert_role, searchOn, context }));
 
     case "brief":
       return sse(
@@ -114,7 +133,7 @@ export async function handle(stage, req, env) {
           apiKey,
           model,
           system: P.brief.system({ expert_role, ambition: intake.ambition || "prototype" }),
-          user: P.brief.user({ idea, intake, realityText: str(input.reality, 6000) }),
+          user: P.brief.user({ idea, intake, context, realityText: str(input.reality, 6000) }),
           thinking: "low",
           maxTokens: 8192,
         })
@@ -153,9 +172,43 @@ export async function handle(stage, req, env) {
           apiKey,
           model,
           system: P.report.system,
-          user: P.report.user({ idea, intake, masterPrompt: str(input.masterPrompt, 30000), results }),
+          user: P.report.user({ idea, intake, context, masterPrompt: str(input.masterPrompt, 30000), results }),
           thinking: "low",
           maxTokens: 4096,
+        })
+      );
+    }
+
+    case "chat": {
+      const message = str(input.message, 4000).trim();
+      if (!message) return json({ error: "Missing message" }, 400);
+      // Keep the last 12 turns so long chats stay within the free-tier context and stay fast.
+      const history = (Array.isArray(input.history) ? input.history : [])
+        .slice(-12)
+        .map((m) => ({ role: m?.role === "model" ? "model" : "user", text: str(m?.text, 8000) }))
+        .filter((m) => m.text.trim());
+      while (history[0]?.role === "model") history.shift(); // a chat must start with the user
+      const results = (Array.isArray(input.results) ? input.results : []).slice(0, 6).map((r) => ({
+        role: str(r.role, 120),
+        title: str(r.title, 200),
+        output: str(r.output, 8000),
+      }));
+      return sse(
+        streamText({
+          apiKey,
+          model,
+          system: P.chat.system({
+            expert_role,
+            idea,
+            intake,
+            context,
+            masterPrompt: str(input.masterPrompt, 30000),
+            report: str(input.report, 8000),
+            results,
+          }),
+          messages: [...history, { role: "user", text: message }],
+          thinking: "low",
+          maxTokens: 16384,
         })
       );
     }
@@ -166,7 +219,7 @@ export async function handle(stage, req, env) {
 }
 
 // Try live Google Search first; if the key or plan doesn't allow it, fall back to model knowledge.
-async function* realityStream({ apiKey, model, idea, intake, expert_role, searchOn }) {
+async function* realityStream({ apiKey, model, idea, intake, expert_role, searchOn, context }) {
   const base = { apiKey, model, system: P.reality.system({ expert_role }), thinking: "low", maxTokens: 2048 };
   if (searchOn) {
     try {
@@ -175,7 +228,7 @@ async function* realityStream({ apiKey, model, idea, intake, expert_role, search
         model: model[0], // one quick try: if search is refused, don't burn the fallbacks
         retries: 0,
         search: true,
-        user: P.reality.user({ idea, intake, searchNote: "Use Google Search to check what exists today." }),
+        user: P.reality.user({ idea, intake, context, searchNote: "Use Google Search to check what exists today." }),
       });
       const first = await gen.next(); // throws here if search is not allowed
       yield { type: "meta", search: true };
@@ -192,6 +245,7 @@ async function* realityStream({ apiKey, model, idea, intake, expert_role, search
     user: P.reality.user({
       idea,
       intake,
+      context,
       searchNote: "Live search is not available: rely on what you know, and say that facts may be out of date.",
     }),
   });

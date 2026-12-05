@@ -7,6 +7,9 @@ Blueprint is your AI chief architect. You describe a rough idea the way you'd te
 3. **Writes the master prompt.** This is the detailed, expert-level prompt you wouldn't have time to write. You can copy it into any LLM.
 4. **Puts a team on it.** 3 or 4 specialist subagents work in parallel, and some of them write code.
 5. **Explains the result simply.** It reviews the team's work, gives you options with a recommendation, and lists next steps. Then you decide.
+6. **Keeps going with you.** After the report you can keep chatting, like with any AI: ask why, add details, ask for more code, or ask for a changed master prompt.
+
+If your idea is a product or prototype, Blueprint also asks whether you already have a GitHub repo or a website. If you share one, it reads it and builds the plan on what you already have.
 
 You can download everything as a zip: the report, the master prompt, each specialist's work, and the code.
 
@@ -44,3 +47,4 @@ npm test                    # offline tests, no key needed
 | `GEMINI_BACKUP_MODEL` | `gemini-3-flash-preview` | Used when the others are busy |
 | `ENABLE_SEARCH` | `true` | Live Google Search in the reality check. If the key doesn't allow it, Blueprint falls back automatically |
 | `APP_PASSCODE` | (empty) | If set, the app asks for this passcode |
+| `GITHUB_TOKEN` | (empty) | Optional. A GitHub token with no scopes lifts GitHub's limit of 60 anonymous requests an hour when reading repos |

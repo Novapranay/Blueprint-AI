@@ -11,7 +11,13 @@ const state = {
   tasks: [],
   results: [],
   report: "",
+  context: null, // {kind, title, url, text}: the CEO's GitHub repo or website, read for extra context
+  chat: [], // follow-up messages after the report: {role: "user" | "model", text}
+  chatFiles: [], // files written during the follow-up chat
 };
+const ctxText = () => state.context?.text || "";
+// The first link in the idea, if they pasted one (GitHub repo or website).
+const linkIn = (text) => (text.match(/\bhttps?:\/\/[^\s<>"')]+|\bgithub\.com\/[\w.-]+\/[\w.-]+/i) || [""])[0].replace(/[.,;:]+$/, "");
 
 // ---------- helpers ----------
 const store = {
@@ -113,9 +119,20 @@ function parseFiles(text) {
 const slug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 
 // ---------- stages ----------
+async function runContext(link) {
+  setStatus("s-intake", "running", "Reading your link…");
+  try {
+    state.context = await postJSON("context", { url: link });
+  } catch (err) {
+    if (err.needPasscode) throw err;
+    state.context = null;
+    $("#s-intake .body").insertAdjacentHTML("beforeend", `<p class="warn">I couldn't read ${escapeHtml(link)}: ${escapeHtml(err.message)} I'll carry on without it.</p>`);
+  }
+}
+
 async function runIntake(answers) {
   setStatus("s-intake", "running", "Thinking…");
-  const out = await postJSON("intake", { idea: state.idea, answers });
+  const out = await postJSON("intake", { idea: state.idea, answers, context: ctxText() });
   state.intake = out;
   const body = $("#s-intake .body");
   const d = out.domain || {};
@@ -124,27 +141,36 @@ async function runIntake(answers) {
     <div class="chips">
       ${d.expert_role ? `<span class="chip">Expert: ${escapeHtml(d.expert_role)}</span>` : ""}
       ${out.ambition ? `<span class="chip">Level: ${escapeHtml(out.ambition)}</span>` : ""}
+      ${state.context ? `<a class="chip" href="${escapeHtml(state.context.url)}" target="_blank" rel="noopener noreferrer">Read your ${state.context.kind === "github" ? "repo" : "site"}: ${escapeHtml(state.context.title)}</a>` : ""}
     </div>`;
   return out;
 }
 
-function askQuestions(questions) {
+// Asks the intake questions, plus (for products and prototypes) whether they have a GitHub repo or website.
+// Resolves to {answers, link}.
+function askQuestions(questions, askLink, linkGuess) {
   return new Promise((resolve) => {
-    setStatus("s-intake", "", "A few quick questions");
+    setStatus("s-intake", "", questions.length ? "A few quick questions" : "One quick question");
     $("#s-intake").classList.remove("waiting");
     const form = document.createElement("form");
+    const linkField = askLink
+      ? `<div class="q"><label for="qlink">Do you already have a GitHub repo or a website for this? Paste the link and I'll read it, so the plan builds on what you have.</label>
+          <input id="qlink" type="url" inputmode="url" placeholder="https://github.com/you/your-project or https://yoursite.com (optional)" value="${escapeHtml(linkGuess || "")}">
+          <div class="note">Public links only. Leave it empty if you're starting fresh.</div></div>`
+      : "";
     form.innerHTML =
       questions.map((q, i) => `<div class="q"><label for="q${i}">${escapeHtml(q)}</label><input id="q${i}" placeholder="A few words is fine"></div>`).join("") +
+      linkField +
       `<div class="row"><button type="button" class="ghost" data-skip>Skip, use your best guess</button><button type="submit">Continue</button></div>`;
     $("#s-intake .body").appendChild(form);
-    $("#q0", form)?.focus();
-    const done = (answers) => { form.remove(); resolve(answers); };
+    ($("#q0", form) || $("#qlink", form))?.focus();
+    const done = (answers, link) => { form.remove(); resolve({ answers, link }); };
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       const a = questions.map((q, i) => { const v = $(`#q${i}`, form).value.trim(); return v ? `Q: ${q}\nA: ${v}` : ""; }).filter(Boolean).join("\n\n");
-      done(a);
+      done(a, $("#qlink", form)?.value.trim() || "");
     });
-    $("[data-skip]", form).addEventListener("click", () => done(""));
+    $("[data-skip]", form).addEventListener("click", () => done("", $("#qlink", form)?.value.trim() || ""));
   });
 }
 
@@ -153,7 +179,7 @@ async function runReality() {
   const body = $("#s-reality .body");
   const draw = renderer(body);
   let search = null;
-  state.reality = await stream("reality", { idea: state.idea, intake: state.intake }, {
+  state.reality = await stream("reality", { idea: state.idea, intake: state.intake, context: ctxText() }, {
     onText: draw,
     onEvent: (e) => {
       if (e.type === "meta") search = e.search;
@@ -172,7 +198,7 @@ async function runBrief() {
   setStatus("s-brief", "running", "Writing the expert prompt…");
   const body = $("#s-brief .body");
   const draw = renderer(body);
-  const full = await stream("brief", { idea: state.idea, intake: state.intake, reality: state.reality }, {
+  const full = await stream("brief", { idea: state.idea, intake: state.intake, reality: state.reality, context: ctxText() }, {
     onText: (t) => draw(splitBrief(t).prompt),
   });
   const { prompt, tasks } = splitBrief(full);
@@ -223,31 +249,109 @@ async function runReport() {
   setStatus("s-report", "running", "Reviewing the team's work…");
   const body = $("#s-report .body");
   state.report = await stream("report", {
-    idea: state.idea, intake: state.intake, masterPrompt: state.brief,
+    idea: state.idea, intake: state.intake, masterPrompt: state.brief, context: ctxText(),
     results: state.results.map(({ role, title, output }) => ({ role, title, output })),
   }, { onText: renderer(body) });
   body.innerHTML = md(state.report);
   $("#zipBtn").hidden = false;
   setStatus("s-report", "done", "Done");
+  openChat();
+}
+
+// ---------- follow-up chat ----------
+function openChat() {
+  const step = $("#s-chat");
+  step.hidden = false;
+  step.classList.remove("waiting");
+  setStatus("s-chat", "done", "Ask anything");
+  $("#chatInput").focus({ preventScroll: true });
+}
+
+function chatBubble(role, html) {
+  const el = document.createElement("div");
+  el.className = `msg ${role}`;
+  el.innerHTML = html;
+  $("#chatLog").appendChild(el);
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  return el;
+}
+
+async function sendChat(message) {
+  const input = $("#chatInput"), btn = $("#chatSend");
+  input.value = "";
+  input.disabled = btn.disabled = true;
+  chatBubble("user", `<div class="md">${md(message)}</div>`);
+  const bubble = chatBubble("model", `<div class="md"><span class="status running">thinking</span></div>`);
+  const body = $(".md", bubble);
+  setStatus("s-chat", "running", "Thinking…");
+  try {
+    const reply = await stream("chat", {
+      idea: state.idea, intake: state.intake, context: ctxText(),
+      masterPrompt: state.brief, report: state.report,
+      results: state.results.map(({ role, title, output }) => ({ role, title, output })),
+      history: state.chat, message,
+    }, { onText: renderer(body) });
+    state.chat.push({ role: "user", text: message }, { role: "model", text: reply });
+    body.innerHTML = md(reply);
+    const tools = document.createElement("div");
+    tools.className = "msg-tools";
+    const files = parseFiles(reply);
+    if (files.length) {
+      state.chatFiles.push(...files);
+      tools.insertAdjacentHTML("beforeend", `<span class="note">${files.length} file${files.length > 1 ? "s" : ""} added to your download: ${escapeHtml(files.map((f) => f.path).join(", "))}</span>`);
+    }
+    const copy = Object.assign(document.createElement("button"), { className: "ghost small", textContent: "Copy" });
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(reply); copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 1500); } catch {}
+    });
+    tools.appendChild(copy);
+    // If the answer is a rewritten master prompt, offer to swap it in (it then goes into the download too).
+    const mp = reply.indexOf("# Master Prompt:");
+    if (mp >= 0) {
+      const use = Object.assign(document.createElement("button"), { className: "ghost small", textContent: "Use as master prompt" });
+      use.addEventListener("click", () => {
+        state.brief = reply.slice(mp).trim();
+        $("#s-brief .body").innerHTML = md(state.brief);
+        setStatus("s-brief", "done", `Updated from chat · ${state.brief.split(/\s+/).length} words`);
+        use.textContent = "Master prompt updated";
+        use.disabled = true;
+      });
+      tools.appendChild(use);
+    }
+    bubble.appendChild(tools);
+    setStatus("s-chat", "done", "Ask anything");
+  } catch (err) {
+    body.innerHTML = `<p class="err">${escapeHtml(err.message)}</p>`;
+    input.value = message; // let them retry without retyping
+    setStatus("s-chat", "error", "Didn't go through");
+  } finally {
+    input.disabled = btn.disabled = false;
+    input.focus({ preventScroll: true });
+  }
 }
 
 // ---------- flow ----------
 async function start(idea) {
-  Object.assign(state, { idea, intake: null, reality: "", sources: [], brief: "", tasks: [], results: [], report: "" });
+  Object.assign(state, { idea, intake: null, reality: "", sources: [], brief: "", tasks: [], results: [], report: "", context: null, chat: [], chatFiles: [] });
   $("#intro").hidden = true;
   $("#pipeline").hidden = false;
   $("#newBtn").hidden = false;
-  for (const el of document.querySelectorAll(".step")) { el.classList.add("waiting"); $(".body", el).innerHTML = ""; $(".status", el).textContent = ""; }
+  for (const el of document.querySelectorAll(".step")) { el.classList.add("waiting"); const b = $(".body", el); if (b) b.innerHTML = ""; $(".status", el).textContent = ""; }
   $('[data-copy="brief"]').hidden = true;
   $("#zipBtn").hidden = true;
+  $("#s-chat").hidden = true;
+  $("#chatLog").innerHTML = "";
   const t0 = performance.now();
   let current = "s-intake";
   try {
     let intake = await runIntake("");
-    if (intake.questions?.length) {
-      const answers = await askQuestions(intake.questions);
-      if (answers) intake = await runIntake(answers);
-    }
+    const guess = linkIn(idea);
+    const askLink = !!intake.wants_link;
+    let answers = "", link = "";
+    if (intake.questions?.length || askLink) ({ answers, link } = await askQuestions(intake.questions || [], askLink, guess));
+    else link = guess; // they pasted a link in the idea itself: read it without asking
+    if (link) await runContext(link);
+    if (answers || state.context) intake = await runIntake(answers);
     setStatus("s-intake", "done", "Done");
     current = "s-reality"; await runReality();
     current = "s-brief"; await runBrief();
@@ -264,7 +368,10 @@ async function start(idea) {
 async function downloadZip() {
   const zip = new JSZip();
   const name = slug(state.intake?.intent?.goal) || "blueprint";
-  zip.file("README.md", `# ${state.idea.slice(0, 80)}\n\nMade with Blueprint.\n\n- report.md: the plain-language summary\n- master-prompt.md: paste into any LLM\n- reality-check.md\n- team/: each specialist's work\n- code/: files the team wrote\n`);
+  zip.file("README.md", `# ${state.idea.slice(0, 80)}\n\nMade with Blueprint.\n\n- report.md: the plain-language summary\n- master-prompt.md: paste into any LLM\n- reality-check.md\n- team/: each specialist's work\n- code/: files the team wrote\n${state.context ? "- project-context.md: what Blueprint read from your repo or site\n" : ""}${state.chat.length ? "- follow-up-chat.md: your follow-up conversation\n" : ""}`);
+  if (state.context) zip.file("project-context.md", `# ${state.context.title}\n${state.context.url}\n\n${state.context.text}`);
+  if (state.chat.length)
+    zip.file("follow-up-chat.md", state.chat.map((m) => `## ${m.role === "user" ? "You" : "Chief Architect"}\n\n${m.text}`).join("\n\n"));
   zip.file("report.md", state.report);
   zip.file("master-prompt.md", state.brief);
   zip.file("reality-check.md", state.reality + (state.sources.length ? `\n\nSources:\n${state.sources.map((s) => `- [${s.title}](${s.uri})`).join("\n")}` : ""));
@@ -279,6 +386,8 @@ async function downloadZip() {
       zip.file(path, f.content);
     }
   }
+  // Files from the follow-up chat are newer, so they replace the team's version of the same path.
+  for (const f of state.chatFiles) zip.file(`code/${f.path}`, f.content);
   const blob = await zip.generateAsync({ type: "blob" });
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${name}.zip` });
   a.click();
@@ -302,4 +411,12 @@ document.addEventListener("DOMContentLoaded", () => {
     try { await navigator.clipboard.writeText(state.brief); e.target.textContent = "Copied"; setTimeout(() => (e.target.textContent = "Copy"), 1500); } catch {}
   });
   $("#zipBtn").addEventListener("click", downloadZip);
+  $("#chatForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const msg = $("#chatInput").value.trim();
+    if (msg && !$("#chatSend").disabled) sendChat(msg);
+  });
+  $("#chatInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#chatForm").requestSubmit(); }
+  });
 });

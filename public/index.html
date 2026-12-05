@@ -54,6 +54,15 @@
           <span class="actions"><button class="small" id="zipBtn" hidden>Download everything</button></span></h2>
         <div class="body md"></div>
       </li>
+      <li class="step" id="s-chat" hidden>
+        <h2><span class="num">6</span> Keep going <span class="status"></span></h2>
+        <p class="note">Ask follow-up questions, give more details, or ask for changes, like you would with any AI. I remember the master prompt, the team's work and the report.</p>
+        <div id="chatLog" class="chat-log"></div>
+        <form id="chatForm" class="chat-form">
+          <textarea id="chatInput" rows="2" maxlength="4000" placeholder="e.g. Make it work offline. Or: write the database code. Or: why did you pick this stack?"></textarea>
+          <button type="submit" id="chatSend">Send</button>
+        </form>
+      </li>
     </ol>
   </main>
 
